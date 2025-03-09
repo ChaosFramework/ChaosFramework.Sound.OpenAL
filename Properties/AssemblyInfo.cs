@@ -1,10 +1,10 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: AssemblyTitle("ChaosFramework.Sound.AL")]
-[assembly: AssemblyProduct("ChaosFramework.Sound.AL")]
+[assembly: AssemblyTitle("ChaosFramework.Sound.OpenAL")]
+[assembly: AssemblyProduct("ChaosFramework.Sound.OpenAL")]
 [assembly: AssemblyCompany("ChaosTechnology")]
-[assembly: AssemblyCopyright("Copyright © ChaosTechnology 2023")]
+[assembly: AssemblyCopyright("Copyright © ChaosTechnology 2025")]
 
 [assembly: ComVisible(false)]
 
