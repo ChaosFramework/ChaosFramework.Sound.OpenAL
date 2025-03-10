@@ -47,10 +47,27 @@ namespace ChaosFramework.Sound.OpenAL
                     Interop.GCHandle handle = Interop.GCHandle.Alloc(pcmData);
                     try
                     {
+                        long lastAddedSampleIndex = -1;
                         for (int i = 0; i < numMarkers; i++)
                         {
+                            long sampleIndex = markers.list[i].sampleIndex;
+                            if (lastAddedSampleIndex >= sampleIndex)
+                                continue;
+
+                            lastAddedSampleIndex = sampleIndex;
+
                             long firstSample = markers.list[i].sampleIndex * numChannels;
-                            long lastSample = (i == markers.length - 1 ? numSamples - 1 : markers.list[i + 1].sampleIndex) * numChannels;
+                            long lastSample;
+                            for (int y = i + 1; y < markers.list.length; y++)
+                                if (markers.list[y].sampleIndex > lastAddedSampleIndex)
+                                {
+                                    lastSample = markers.list[y].sampleIndex * numChannels;
+                                    goto found_chunk_end;
+                                }
+
+                            lastSample = numSamples - 1;
+                            found_chunk_end:;
+
                             long sizeInBytes = (lastSample - firstSample) * sizeof(short);
                             AL.BufferData(
                                 buffers[i],
@@ -60,7 +77,7 @@ namespace ChaosFramework.Sound.OpenAL
                                 frequency
                                 );
                             audio.ThrowErrors();
-                            bufferBySampleIndex[markers.list[i].sampleIndex] = i;
+                            bufferBySampleIndex[sampleIndex] = i;
                         }
                     }
                     finally
