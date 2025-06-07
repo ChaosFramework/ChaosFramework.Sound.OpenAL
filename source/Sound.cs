@@ -23,13 +23,13 @@ namespace ChaosFramework.Sound.OpenAL
         readonly Disposable monitor;
         readonly ChoppedSoundData chops;
         readonly int source;
-        readonly AdvancedLinkedList<int> queuedMarkerIndices = new AdvancedLinkedList<int>();
+        readonly AdvancedLinkedList<int> queuedChopBufferIndices = new AdvancedLinkedList<int>();
 
         long lastQueuedSampleIndex = 0;
         long totalQueuedSamples = 0;
         float oldVolume = 0;
         float oldPlaySpeed = 0;
-        bool forceStop = false;
+        bool noMoreQueueing = false;
         int prePlayPosition = -1;
 
         Task updateTask;
@@ -132,7 +132,7 @@ namespace ChaosFramework.Sound.OpenAL
                             else if (updateTask.IsCompleted)
                                 updateTask.ContinueWith(updateAction);
 
-                        QueueNextChops(playPosition);
+                        ProcessChopsAndMarkers(playPosition);
 
                         audio.ThrowErrors();
                         prePlayPosition = playPosition;
@@ -141,17 +141,17 @@ namespace ChaosFramework.Sound.OpenAL
             }
         }
 
-        void QueueNextChops(long playPosition)
+        void ProcessChopsAndMarkers(long playPosition)
         {
             LinkedList<Marker> crossedMarkers = new LinkedList<Marker>();
             int unqueueCount = 0;
             lock (markers)
             {
-                while (!queuedMarkerIndices.empty)
+                while (!queuedChopBufferIndices.empty)
                 {
                     LinkedList<Marker> localCrossedMarkers = new LinkedList<Marker>();
                     long end = totalSampleCount;
-                    markers.list.SetEnumerator(queuedMarkerIndices.first, markers.length);
+                    markers.list.SetEnumerator(queuedChopBufferIndices.first, markers.length);
                     long start = -1;
                     foreach (Marker marker in markers)
                         if (start == -1)
@@ -161,9 +161,9 @@ namespace ChaosFramework.Sound.OpenAL
                             end = marker.sampleIndex;
                             markers.list.SetSubEnumerator();
                             localCrossedMarkers.Add(marker);
-                            foreach (Marker jump in markers)
-                                if (jump.sampleIndex == marker.sampleIndex)
-                                    localCrossedMarkers.Add(jump);
+                            foreach (Marker dupe in markers)
+                                if (dupe.sampleIndex == marker.sampleIndex)
+                                    localCrossedMarkers.Add(dupe);
                                 else
                                     break;
 
@@ -176,7 +176,7 @@ namespace ChaosFramework.Sound.OpenAL
                         crossedMarkers.Add(localCrossedMarkers);
                         totalQueuedSamples -= len;
                         playPosition -= len;
-                        queuedMarkerIndices.RemoveAt(0);
+                        queuedChopBufferIndices.RemoveAt(0);
                         unqueueCount++;
                     }
                     else
@@ -184,29 +184,29 @@ namespace ChaosFramework.Sound.OpenAL
                 }
 
                 if (!crossedMarkers.empty)
-                    new Task(() => reachedMarkers?.Invoke(this, new LinkedList<Marker>(crossedMarkers))).Start();
+                    new Task(() => reachedMarkers?.Invoke(this, crossedMarkers)).Start();
 
                 if (unqueueCount > 0)
                 {
                     lock (audio.deviceLock)
                     {
-                        if (queuedMarkerIndices.empty)
+                        if (queuedChopBufferIndices.empty)
                             AL.SourceStop(source);
 
                         AL.SourceUnqueueBuffers(source, unqueueCount);
                         audio.ThrowErrors();
                     }
 
-                    if (queuedMarkerIndices.empty)
+                    if (queuedChopBufferIndices.empty)
                         Stop();
                 }
 
-                if (!forceStop)
-                    QueueNextChunk(playPosition);
+                if (!noMoreQueueing)
+                    QueueNextChunks(playPosition);
             }
         }
 
-        void QueueNextChunk(long playPosition)
+        void QueueNextChunks(long playPosition)
         {
             long lastJumpDestination = lastQueuedSampleIndex;
 
@@ -232,7 +232,7 @@ namespace ChaosFramework.Sound.OpenAL
                             lastJumpDestination = jump.Perform(this);
                             if (lastJumpDestination < 0)
                             {
-                                forceStop = true;
+                                noMoreQueueing = true;
                                 return;
                             }
                         }
@@ -259,7 +259,7 @@ namespace ChaosFramework.Sound.OpenAL
                         if (!jumped && startOfNextChop == null)
                         {
                             startOfNextChop = marker;
-                            forceStop = true;
+                            noMoreQueueing = true;
                             return;
                         }
 
@@ -269,11 +269,11 @@ namespace ChaosFramework.Sound.OpenAL
                         if (indexOfDestination < 0)
                             throw new System.Exception("Invalid Jump Destination index");
 
-                        queuedMarkerIndices.Add(indexOfDestination);
+                        queuedChopBufferIndices.Add(indexOfDestination);
                         totalQueuedSamples += lastQueuedSampleIndex - start;
                         lock (audio.deviceLock)
                         {
-                            AL.SourceQueueBuffer(source, chops.buffers[chops.bufferBySampleIndex[start]]);
+                            AL.SourceQueueBuffer(source, chops.bufferByStartSampleIndex[start].alBufferName);
                             audio.ThrowErrors();
                         }
 
@@ -283,7 +283,7 @@ namespace ChaosFramework.Sound.OpenAL
             }
 
             lock (audio.deviceLock)
-                if (!forceStop && !queuedMarkerIndices.empty && AL.GetSourceState(source) != ALSourceState.Playing)
+                if (!noMoreQueueing && !queuedChopBufferIndices.empty && AL.GetSourceState(source) != ALSourceState.Playing)
                     AL.SourcePlay(source);
         }
 
@@ -296,7 +296,8 @@ namespace ChaosFramework.Sound.OpenAL
             audio.ThrowErrors();
         }
 
-        public void PlayFromBeginning(float volume)
+        /// <summary> Play the sound from start to end without any jumping or looping. </summary>
+        public void PlayFullSound(float volume)
         {
             if (!alive)
                 return;
@@ -307,22 +308,15 @@ namespace ChaosFramework.Sound.OpenAL
                 this.volume = volume;
                 lock (audio.deviceLock)
                 {
-                    long lastIndex = -1;
-                    int bufferIndex = 0, markerIndex = 0;
-                    foreach (Marker m in markers)
+                    for (int i = 0; i < chops.buffers.Length; i++)
                     {
-                        if (lastIndex < m.sampleIndex && m.sampleIndex < chops.numSamples)
-                        {
-                            AL.SourceQueueBuffer(source, chops.buffers[bufferIndex++]);
-                            lastIndex = m.sampleIndex;
-                            queuedMarkerIndices.Add(markerIndex);
-                        }
-                        markerIndex++;
+                        AL.SourceQueueBuffer(source, chops.buffers[i].alBufferName);
+                        queuedChopBufferIndices.Add(i);
                     }
 
                     lastQueuedSampleIndex = totalQueuedSamples = totalSampleCount;
 
-                    forceStop = true;
+                    noMoreQueueing = true;
                     prePlayPosition = 0;
                     PlaySource();
                     audio.AddSound(this);
@@ -333,22 +327,36 @@ namespace ChaosFramework.Sound.OpenAL
             }
         }
 
+        /// <summary> Play the sound normally, taking all markers into account. </summary>
+        public void Play(float volume)
+            => PlayFromChop(volume, 0, false);
+
+        /// <summary> Plays a single chop from start to end without any jumping or looping. </summary>
+        /// <param name="chop"> The index of the chop to play or a negative value for a random chop. </param>
         public void PlayChop(float volume, int chop = -1)
+            => PlayFromChop(volume, chop, true);
+
+        /// <summary> Plays the sound starting from the given <paramref name="chop"/>. </summary>
+        /// <param name="chop"> The index of the chop to start at or a negative value for a random chop. </param>
+        /// <param name="endAfter"> Determines whether the sound should continue past the given <paramref name="chop"/>. </param>
+        public void PlayFromChop(float volume, int chop, bool endAfter)
         {
             if (!alive)
                 return;
 
+            if (chop < 0)
+                chop = Random.instance.RndInt(chops.buffers.Length - 1);
+            int alBufferName = chops.buffers[chop].alBufferName;
+
             lock (this)
             {
                 Reset();
-                forceStop = true;
+                noMoreQueueing = endAfter;
                 this.volume = volume;
-                if (chop == -1)
-                    chop = Random.instance.RndInt(chops.buffers.Length - 1);
 
                 lock (audio.deviceLock)
                 {
-                    AL.SourceQueueBuffer(source, chops.buffers[chop]);
+                    AL.SourceQueueBuffer(source, alBufferName);
 
                     prePlayPosition = 0;
                     PlaySource();
@@ -357,24 +365,6 @@ namespace ChaosFramework.Sound.OpenAL
                 }
 
                 Update();
-            }
-        }
-
-        public void PlayLoop(float volume, System.Func<JumpMarker, bool> filter = null)
-        {
-            lock (this)
-            {
-                Reset();
-                this.filter = filter;
-                this.volume = volume;
-
-                QueueNextChops(0);
-                lock (audio.deviceLock)
-                {
-                    PlaySource();
-                    audio.ThrowErrors();
-                    audio.AddSound(this);
-                }
             }
         }
 
@@ -389,7 +379,7 @@ namespace ChaosFramework.Sound.OpenAL
                     audio.ThrowErrors();
                 }
 
-                forceStop = true;
+                noMoreQueueing = true;
                 ended?.Invoke(this);
             }
         }
@@ -402,7 +392,7 @@ namespace ChaosFramework.Sound.OpenAL
                 audio.ThrowErrors();
             }
 
-            forceStop = false;
+            noMoreQueueing = false;
             lastQueuedSampleIndex = 0;
         }
 
@@ -419,7 +409,7 @@ namespace ChaosFramework.Sound.OpenAL
             }
 
             totalQueuedSamples = 0;
-            queuedMarkerIndices.Clear();
+            queuedChopBufferIndices.Clear();
         }
 
         internal void ClearEvents()
