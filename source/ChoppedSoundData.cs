@@ -1,6 +1,8 @@
+using ChaosFramework.Collections;
 using ChaosFramework.Collections.Immutable;
 using ChaosFramework.Core;
 using OpenTK.Audio.OpenAL;
+using System.Linq;
 using Interop = System.Runtime.InteropServices;
 using SysCol = System.Collections.Generic;
 
@@ -8,14 +10,31 @@ namespace ChaosFramework.Sound.OpenAL
 {
     public class ChoppedSoundData : Disposable
     {
+        internal struct ChopBuffer
+        {
+            public static int SelectAlBufferName(ChopBuffer chopBuffer)
+                => chopBuffer.alBufferName;
+
+            public readonly long startSampleIndex;
+            public readonly long length;
+            public readonly int alBufferName;
+
+            public ChopBuffer(long startIndex, long length, int alBufferName)
+            {
+                this.startSampleIndex = startIndex;
+                this.length = length;
+                this.alBufferName = alBufferName;
+            }
+        }
+
         public readonly Audio audio;
         public readonly int frequency;
         public readonly long numSamples;
         public readonly short numChannels;
         public readonly ALFormat format;
 
-        internal readonly int[] buffers;
-        internal readonly SysCol.Dictionary<long, int> bufferBySampleIndex = new SysCol.Dictionary<long, int>();
+        internal readonly ChopBuffer[] buffers;
+        internal readonly SysCol.Dictionary<long, ChopBuffer> bufferByStartSampleIndex = new SysCol.Dictionary<long, ChopBuffer>();
 
         internal ChoppedSoundData(Audio audio, SoundData sound, ImmutableArray<Markers.Marker> cuePoints, bool makeMono)
         {
@@ -26,64 +45,52 @@ namespace ChaosFramework.Sound.OpenAL
             format = sound.channels == 2 && !makeMono ? ALFormat.Stereo16 : ALFormat.Mono16;
 
             short[] pcmData = sound.GetPcmData(makeMono);
-            bufferBySampleIndex.Clear();
+            bufferByStartSampleIndex.Clear();
             MarkerList markers = sound.GetMarkers() ?? new MarkerList();
             markers.Add(cuePoints);
 
+            long lastSampleIndex = 0;
+            LinkedList<long> cuts = new LinkedList<long>();
+            foreach (Markers.Marker m in markers)
+                if (m.sampleIndex >= numSamples)
+                    break;
+                else if (m.sampleIndex > lastSampleIndex)
+                    cuts.Add(lastSampleIndex = m.sampleIndex);
+
             lock (audio.deviceLock)
             {
-                if (markers.list.empty)
+                int[] alBufferNames = AL.GenBuffers(cuts.length + 1);
+                buffers = new ChopBuffer[alBufferNames.Length];
+                Interop.GCHandle handle = Interop.GCHandle.Alloc(pcmData);
+                try
                 {
-                    buffers = AL.GenBuffers(1);
-                    AL.BufferData(buffers[0], format, pcmData, pcmData.Length * sizeof(short), frequency);
+                    int bufferIndex = 0;
+                    long previousCut = 0;
+                    cuts.Add(numSamples);
+                    foreach (long cut in cuts)
+                    {
+                        long firstSample = previousCut * numChannels;
+                        long lastSample = cut * numChannels;
+                        long numSamples = lastSample - firstSample;
+                        AL.BufferData(
+                            alBufferNames[bufferIndex],
+                            format,
+                            Interop.Marshal.UnsafeAddrOfPinnedArrayElement(pcmData, (int)firstSample),
+                            (int)(numSamples * sizeof(short)),
+                            frequency
+                            );
+                        audio.ThrowErrors();
+                        bufferByStartSampleIndex[previousCut]
+                            = buffers[bufferIndex]
+                            = new ChopBuffer(previousCut, numSamples, alBufferNames[bufferIndex]);
+
+                        bufferIndex++;
+                        previousCut = cut;
+                    }
                 }
-                else
+                finally
                 {
-                    int numMarkers = markers.length;
-                    if (markers.length != 1 && markers.list.last.sampleIndex == numSamples)
-                        numMarkers--;
-
-                    buffers = AL.GenBuffers(numMarkers);
-                    Interop.GCHandle handle = Interop.GCHandle.Alloc(pcmData);
-                    try
-                    {
-                        long lastAddedSampleIndex = -1;
-                        for (int i = 0; i < numMarkers; i++)
-                        {
-                            long sampleIndex = markers.list[i].sampleIndex;
-                            if (lastAddedSampleIndex >= sampleIndex)
-                                continue;
-
-                            lastAddedSampleIndex = sampleIndex;
-
-                            long firstSample = markers.list[i].sampleIndex * numChannels;
-                            long lastSample;
-                            for (int y = i + 1; y < markers.list.length; y++)
-                                if (markers.list[y].sampleIndex > lastAddedSampleIndex)
-                                {
-                                    lastSample = markers.list[y].sampleIndex * numChannels;
-                                    goto found_chunk_end;
-                                }
-
-                            lastSample = numSamples - 1;
-                            found_chunk_end:;
-
-                            long sizeInBytes = (lastSample - firstSample) * sizeof(short);
-                            AL.BufferData(
-                                buffers[i],
-                                format,
-                                Interop.Marshal.UnsafeAddrOfPinnedArrayElement(pcmData, (int)firstSample),
-                                (int)sizeInBytes,
-                                frequency
-                                );
-                            audio.ThrowErrors();
-                            bufferBySampleIndex[sampleIndex] = i;
-                        }
-                    }
-                    finally
-                    {
-                        handle.Free();
-                    }
+                    handle.Free();
                 }
                 audio.ThrowErrors();
             }
@@ -94,7 +101,7 @@ namespace ChaosFramework.Sound.OpenAL
             base.DoDispose();
             lock (audio.deviceLock)
             {
-                AL.DeleteBuffers(buffers);
+                AL.DeleteBuffers(buffers.Select(ChopBuffer.SelectAlBufferName).ToArray());
                 audio.ThrowErrors();
             }
         }
