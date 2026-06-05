@@ -62,7 +62,7 @@ namespace ChaosFramework.Sound.OpenAL
             {
                 lock (audio.deviceLock)
                 {
-                    bool playing = AL.GetSourceState(source) == ALSourceState.Playing;
+                    bool playing = (ALSourceState)AL.GetSource(source, ALGetSourcei.SourceState) == ALSourceState.Playing;
                     audio.ThrowErrors();
                     return playing;
                 }
@@ -120,7 +120,7 @@ namespace ChaosFramework.Sound.OpenAL
                         int playPosition;
                         AL.GetSource(source, ALGetSourcei.SampleOffset, out playPosition);
                         audio.ThrowErrors();
-                        if (AL.GetSourceState(source) != ALSourceState.Playing)
+                        if ((ALSourceState)AL.GetSource(source, ALGetSourcei.SourceState) != ALSourceState.Playing)
                         {
                             playPosition = (int)chops.numSamples;
                             audio.RemoveSound(this);
@@ -283,7 +283,7 @@ namespace ChaosFramework.Sound.OpenAL
             }
 
             lock (audio.deviceLock)
-                if (!forceStop && !queuedMarkerIndices.empty && AL.GetSourceState(source) != ALSourceState.Playing)
+                if (!forceStop && !queuedMarkerIndices.empty && (ALSourceState)AL.GetSource(source, ALGetSourcei.SourceState) != ALSourceState.Playing)
                     AL.SourcePlay(source);
         }
 

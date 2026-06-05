@@ -16,8 +16,8 @@ namespace ChaosFramework.Sound.OpenAL
         public readonly object deviceLock;
         public float playSpeed = 1;
 
-        readonly IntPtr device;
-        readonly OpenTK.ContextHandle context;
+        readonly ALDevice device;
+        readonly OpenTK.Audio.OpenAL.ALContext context;
 
         readonly LinkedList<Sound> newSoundQueue = new LinkedList<Sound>();
         readonly LinkedList<Sound> removeSoundQueue = new LinkedList<Sound>();
@@ -30,8 +30,8 @@ namespace ChaosFramework.Sound.OpenAL
             deviceLock = this;
             try
             {
-                context = Alc.CreateContext(device = Alc.OpenDevice(null), ChaosUtil.Primitives.Array<int>.empty);
-                Alc.MakeContextCurrent(context);
+                context = ALC.CreateContext(device = ALC.OpenDevice(null), ChaosUtil.Primitives.Array<int>.empty);
+                ALC.MakeContextCurrent(context);
                 (soundUpdater = new Thread(UpdateThread)).Start();
             }
             catch (DllNotFoundException)
@@ -58,8 +58,8 @@ namespace ChaosFramework.Sound.OpenAL
             AL.Listener(ALListener3f.Position, postion.x, postion.y, postion.z);
             AL.Listener(ALListener3f.Velocity, direction.x, direction.y, direction.z);
             Vector3f at = postion + direction;
-            float[] orientation = new[] { at.x, at.y, at.z, up.x, up.y, up.z };
-            AL.Listener(ALListenerfv.Orientation, ref orientation);
+            OpenTK.Mathematics.Vector3 _up = up, _at = at;
+            AL.Listener(ALListenerfv.Orientation, ref _at, ref _up);
             AL.Listener(ALListenerf.EfxMetersPerUnit, metersPerUnit);
         }
 
@@ -106,7 +106,7 @@ namespace ChaosFramework.Sound.OpenAL
         {
             base.DoDispose();
             soundUpdater.Join();
-            Alc.CloseDevice(device);
+            ALC.CloseDevice(device);
         }
     }
 }
