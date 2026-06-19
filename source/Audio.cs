@@ -58,7 +58,8 @@ namespace ChaosFramework.Sound.OpenAL
             AL.Listener(ALListener3f.Position, postion.x, postion.y, postion.z);
             AL.Listener(ALListener3f.Velocity, direction.x, direction.y, direction.z);
             Vector3f at = postion + direction;
-            OpenTK.Mathematics.Vector3 _up = up, _at = at;
+            OpenTK.Mathematics.Vector3 _up = Unsafe.As<Vector3f, OpenTK.Mathematics.Vector3>(ref up);
+            OpenTK.Mathematics.Vector3 _at = Unsafe.As<Vector3f, OpenTK.Mathematics.Vector3>(ref at);
             AL.Listener(ALListenerfv.Orientation, ref _at, ref _up);
             AL.Listener(ALListenerf.EfxMetersPerUnit, metersPerUnit);
         }
