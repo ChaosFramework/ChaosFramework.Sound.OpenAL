@@ -35,7 +35,7 @@ namespace ChaosFramework.Sound.OpenAL
                 if (markers.list.empty)
                 {
                     buffers = AL.GenBuffers(1);
-                    AL.BufferData(buffers[0], format, pcmData, pcmData.Length * sizeof(short), frequency);
+                    AL.BufferData(buffers[0], format, pcmData, frequency);
                 }
                 else
                 {

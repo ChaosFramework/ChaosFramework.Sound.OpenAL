@@ -206,7 +206,7 @@ namespace ChaosFramework.Sound.OpenAL
                 {
                     chunks.Swap();
                     short[] newData = GetNextBufferContent();
-                    AL.BufferData(buffer[i], format, newData, newData.Length * sizeof(short), vorbis.SampleRate);
+                    AL.BufferData(buffer[i], format, newData, vorbis.SampleRate);
                     audio.ThrowErrors();
                     AL.SourceQueueBuffer(source, buffer[i]);
                     audio.ThrowErrors();
@@ -265,7 +265,7 @@ namespace ChaosFramework.Sound.OpenAL
                     AL.GetBuffer(buffer[firstInQueue], ALGetBufferi.Size, out bufferSize);
                     audio.ThrowErrors();
 
-                    bool soundStopped = AL.GetSourceState(source) != ALSourceState.Playing;
+                    bool soundStopped = (ALSourceState)AL.GetSource(source, ALGetSourcei.SourceState) != ALSourceState.Playing;
                     if (soundStopped)
                     {
                         if (vorbis.DecodedPosition >= vorbis.TotalSamples)
@@ -320,7 +320,7 @@ namespace ChaosFramework.Sound.OpenAL
                         short[] newData = GetNextBufferContent();
                         AL.SourceUnqueueBuffers(source, 1, new[] { buffer[firstInQueue] });
                         audio.ThrowErrors();
-                        AL.BufferData(buffer[firstInQueue], format, newData, newData.Length * sizeof(short), vorbis.SampleRate);
+                        AL.BufferData(buffer[firstInQueue], format, newData, vorbis.SampleRate);
                         audio.ThrowErrors();
                         AL.SourceQueueBuffer(source, buffer[firstInQueue]);
                         audio.ThrowErrors();
